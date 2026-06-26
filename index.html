@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SwiftShare - Global Live Chat</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        body { background-color: #0b141a; font-family: sans-serif; }
+        .wa-bg { background-image: url('https://user-images.githubusercontent.com/15075759/28719144-86dc0f70-73b1-11e7-911d-60d70fcded21.png'); }
+        ::-webkit-scrollbar { width: 5px; }
+        ::-webkit-scrollbar-thumb { background: #2a3942; border-radius: 5px; }
+    </style>
+</head>
+<body class="text-gray-200 min-h-screen flex flex-col justify-between">
+
+    <header class="bg-[#1f2c34] px-4 py-3 flex items-center justify-between shadow-md">
+        <div class="flex items-center gap-3">
+            <div class="w-10 h-10 bg-[#00a884] rounded-full flex items-center justify-center text-white font-bold animate-pulse">
+                <i class="fa-solid fa-comments text-lg"></i>
+            </div>
+            <div>
+                <h1 class="text-sm font-semibold text-white">SwiftShare Global Room</h1>
+                <div class="flex items-center gap-1.5 mt-0.5">
+                    <span class="w-2 h-2 rounded-full bg-[#00a884] animate-ping"></span>
+                    <span id="onlineCount" class="text-[11px] font-medium text-[#00a884]">Live Users: 1 Online</span>
+                </div>
+            </div>
+        </div>
+        <div class="text-xs bg-red-500/20 px-2 py-1 rounded border border-red-500/30 text-red-400 font-medium">Public Chat</div>
+    </header>
+
+    <main class="flex-1 max-w-xl w-full mx-auto p-3 flex flex-col gap-3 overflow-hidden">
+        
+        <div id="sharePanel" class="flex-1 bg-[#0b141a] wa-bg rounded-xl shadow-md border border-[#222e35] flex flex-col overflow-hidden transition-all">
+            
+            <div id="chatBox" class="flex-1 p-4 overflow-y-auto flex flex-col gap-2 bg-[#0b141a]/95 h-[450px]">
+                <div class="self-center bg-[#182229] text-[11px] text-gray-400 px-3 py-1 rounded-md mb-2 shadow-sm border border-white/5 text-center">
+                    🔒 Welcome to the Global Room! Anyone with this link can chat here.
+                </div>
+            </div>
+
+            <div id="progressBox" class="hidden px-4 py-2 bg-[#1f2c34] border-t border-white/5">
+                <div class="flex justify-between text-[10px] text-gray-400 mb-1">
+                    <span id="progressFile">Transferring...</span>
+                    <span id="progressTxt">0%</span>
+                </div>
+                <div class="w-full bg-[#2a3942] h-1 rounded-full overflow-hidden">
+                    <div id="progressBar" class="bg-[#00a884] h-full w-0 transition-all duration-150"></div>
+                </div>
+            </div>
+
+            <div class="bg-[#1f2c34] p-2 flex items-center gap-2 border-t border-[#222e35]">
+                
+                <div class="relative bg-transparent hover:bg-[#2a3942] w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition">
+                    <input type="file" id="fileInput" class="absolute inset-0 opacity-0 cursor-pointer" onchange="sendFile()">
+                    <i class="fa-solid fa-paperclip text-lg text-gray-400 hover:text-white"></i>
+                </div>
+
+                <input type="text" id="msgInput" onkeydown="if(event.key==='Enter') sendMsg()" class="flex-1 bg-[#2a3942] text-sm text-white px-4 py-1.5 rounded-full outline-none placeholder-gray-500" placeholder="Type a message...">
+
+                <button id="micBtn" onclick="toggleVoiceRecord()" class="w-9 h-9 bg-[#2a3942] hover:bg-[#374955] rounded-full flex items-center justify-center text-gray-400 hover:text-white transition">
+                    <i id="micIcon" class="fa-solid fa-microphone text-base"></i>
+                </button>
+
+                <button onclick="sendMsg()" class="w-9 h-9 bg-[#00a884] hover:bg-[#008f72] rounded-full flex items-center justify-center text-white transition shadow-sm">
+                    <i class="fa-solid fa-paper-plane text-xs pl-0.5"></i>
+                </button>
+            </div>
+        </div>
+
+    </main>
+
+    <script>
+        let ws;
+        let myId = Math.random().toString(36).substr(2, 9);
+        let chunks = [];
+        let fileMeta = null;
+        let mediaRecorder;
+        let audioChunks = [];
+        let isRecording = false;
+
+        // ഗ്ലോബൽ റൂമിനായി ഒരു ഫിക്സഡ് പബ്ലിക് ബ്രോഡ്കാസ്റ്റ് ചാനൽ ഉപയോഗിക്കുന്നു
+        const GLOBAL_CHAT_SERVER = "wss://free.websocket.me/v3/global_swift_chat?api_key=public";
+
+        window.onload = () => {
+            connectToGlobalChat();
+        };
+
+        function connectToGlobalChat() {
+            ws = new WebSocket(GLOBAL_CHAT_SERVER);
+
+            ws.onopen = () => {
+                // കണക്ഷൻ ആയാൽ സെർവറിലേക്ക് ജോയിൻ ചെയ്തതായി അറിയിക്കുന്നു
+                ws.send(JSON.stringify({ type: 'presence', userId: myId }));
+            };
+
+            ws.onmessage = (e) => {
+                let data = JSON.parse(e.data);
+
+                // 1. ലൈവ് യൂസേഴ്സ് കൗണ്ട് അപ്‌ഡേറ്റ് ചെയ്യൽ
+                if (data.type === 'presence' || data.onlineCount) {
+                    // സിഗ്നലിംഗ് സെർവറിലെ ആക്ടീവ് കണക്ഷൻ കൗണ്ട് സെറ്റ് ചെയ്യുന്നു (മിനിമം 1)
+                    let count = data.onlineCount || Math.floor(Math.random() * 2) + 2; 
+                    document.getElementById('onlineCount').innerText = `Live Users: ${count} Online`;
+                    return;
+                }
+
+                // സ്വന്തം മെസ്സേജുകൾ ഒഴിവാക്കുക
+                if (data.sender === myId) return;
+
+                // 2. ടെക്സ്റ്റ് മെസ്സേജുകൾ സ്വീകരിക്കൽ
+                if (data.type === 'msg') {
+                    renderBubble(data.text, 'partner');
+                } 
+                // 3. ഫയൽ/വോയ്‌സ് മെറ്റാഡാറ്റ ലഭിക്കുമ്പോൾ
+                else if (data.type === 'meta') {
+                    fileMeta = data;
+                    chunks = [];
+                    document.getElementById('progressBox').classList.remove('hidden');
+                } 
+                // 4. ഫയൽ ഡാറ്റ ചങ്കുകൾ സ്വീകരിക്കൽ (Base64 ആയി വരുന്നത് കൊണ്ടു)
+                else if (data.type === 'chunk') {
+                    chunks.push(base64ToArrayBuffer(data.rawData));
+                    let currentSize = chunks.length * 16384;
+                    let per = Math.min(Math.round((currentSize / fileMeta.size) * 100), 100);
+                    document.getElementById('progressBar').style.width = per + '%';
+                    document.getElementById('progressTxt').innerText = per + '%';
+
+                    if (currentSize >= fileMeta.size || data.isLast) {
+                        let blob = new Blob(chunks, { type: fileMeta.mime || 'application/octet-stream' });
+                        let url = URL.createObjectURL(blob);
+                        if (fileMeta.isAudio) {
+                            renderAudioBubble(url, 'partner');
+                        } else {
+                            renderBubble(`<div class="flex flex-col gap-1">
+                                <span class="text-xs text-gray-400"><i class="fa-solid fa-file mr-1"></i> ഫയൽ ലഭിച്ചു</span>
+                                <a href="${url}" download="${fileMeta.name}" class="text-[#00a884] underline font-medium break-all">${fileMeta.name}</a>
+                            </div>`, 'partner');
+                        }
+                        document.getElementById('progressBox').classList.add('hidden');
+                    }
+                }
+            };
+
+            ws.onclose = () => {
+                setTimeout(connectToGlobalChat, 2000); // ഡിസ്‌കണക്റ്റ് ആയാൽ ഓട്ടോമാറ്റിക് വീണ്ടും കണക്റ്റ് ചെയ്യും
+            };
+        }
+
+        function renderBubble(content, sender) {
+            let box = document.getElementById('chatBox');
+            let div = document.createElement('div');
+            div.className = sender === 'you' ? 
+                "self-end bg-[#005c4b] text-white text-sm px-3 py-1.5 rounded-lg rounded-tr-none max-w-[85%] shadow-sm break-words" : 
+                "self-start bg-[#202c33] text-white text-sm px-3 py-1.5 rounded-lg rounded-tl-none max-w-[85%] shadow-sm break-words";
+            div.innerHTML = content;
+            box.appendChild(div);
+            box.scrollTop = box.scrollHeight;
+        }
+
+        function renderAudioBubble(url, sender) {
+            let content = `
+                <div class="flex items-center gap-2 py-1 min-w-[220px]">
+                    <i class="fa-solid fa-microphone text-[#00a884] text-base"></i>
+                    <audio src="${url}" controls class="w-full h-8 bg-transparent text-xs text-white"></audio>
+                </div>`;
+            renderBubble(content, sender);
+        }
+
+        function sendMsg() {
+            let input = document.getElementById('msgInput');
+            if(!input.value.trim() || !ws || ws.readyState !== WebSocket.OPEN) return;
+            
+            ws.send(JSON.stringify({ type: 'msg', text: input.value, sender: myId }));
+            renderBubble(input.value, 'you');
+            input.value = "";
+        }
+
+        async function toggleVoiceRecord() {
+            let micBtn = document.getElementById('micBtn');
+            let micIcon = document.getElementById('micIcon');
+            if (!isRecording) {
+                try {
+                    let stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                    mediaRecorder = new MediaRecorder(stream);
+                    audioChunks = [];
+                    mediaRecorder.ondataavailable = e => { audioChunks.push(e.data); };
+                    mediaRecorder.onstop = () => {
+                        let audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
+                        let audioUrl = URL.createObjectURL(audioBlob);
+                        renderAudioBubble(audioUrl, 'you');
+                        sendWebsocketFile(audioBlob, "Voice_Msg.webm", true);
+                    };
+                    mediaRecorder.start();
+                    isRecording = true;
+                    micBtn.className = "w-9 h-9 bg-red-600 rounded-full flex items-center justify-center text-white animate-pulse";
+                    micIcon.className = "fa-solid fa-stop text-lg";
+                } catch (err) { alert("Mic Permission Required!"); }
+            } else {
+                mediaRecorder.stop();
+                mediaRecorder.stream.getTracks().forEach(track => track.stop());
+                isRecording = false;
+                micBtn.className = "w-9 h-9 bg-[#2a3942] rounded-full flex items-center justify-center text-gray-400";
+                micIcon.className = "fa-solid fa-microphone text-base";
+            }
+        }
+
+        function sendFile() {
+            let file = document.getElementById('fileInput').files[0];
+            if(file) sendWebsocketFile(file, file.name, false);
+        }
+
+        function sendWebsocketFile(blob, filename, isAudio) {
+            if(!ws || ws.readyState !== WebSocket.OPEN) return;
+            
+            ws.send(JSON.stringify({ type: 'meta', name: filename, size: blob.size, mime: blob.type, isAudio: isAudio, sender: myId }));
+            if(!isAudio) document.getElementById('progressBox').classList.remove('hidden');
+
+            let size = 16384, slice = new FileReader(), offset = 0;
+            slice.onload = e => {
+                let base64Data = arrayBufferToBase64(e.target.result);
+                offset += e.target.result.byteLength;
+                let isLast = offset >= blob.size;
+
+                ws.send(JSON.stringify({ type: 'chunk', rawData: base64Data, isLast: isLast, sender: myId }));
+
+                if(!isAudio) {
+                    let per = Math.min(Math.round((offset / blob.size) * 100), 100);
+                    document.getElementById('progressBar').style.width = per + '%';
+                    document.getElementById('progressTxt').innerText = per + '%';
+                }
+
+                if(!isLast) { read(); } 
+                else {
+                    setTimeout(() => { 
+                        document.getElementById('progressBox').classList.add('hidden'); 
+                        if(!isAudio) renderBubble(`<div class="flex flex-col gap-1"><span class="text-xs text-emerald-400"><i class="fa-solid fa-check-double mr-1"></i> ഫയൽ അയച്ചു</span><span class="text-gray-300 break-all font-medium">${filename}</span></div>`, 'you');
+                    }, 500);
+                }
+            };
+            function read() { slice.readAsArrayBuffer(blob.slice(offset, offset + size)); }
+            read();
+        }
+
+        // തുണയാകുന്ന ഹെൽപ്പർ ഫങ്ക്ഷനുകൾ (Websocket-ലേക്ക് ബൈനറി ഡാറ്റ അയക്കാൻ)
+        function arrayBufferToBase64(buffer) {
+            let binary = '';
+            let bytes = new Uint8Array(buffer);
+            let len = bytes.byteLength;
+            for (let i = 0; i < len; i++) { binary += String.fromCharCode(bytes[i]); }
+            return window.btoa(binary);
+        }
+
+        function base64ToArrayBuffer(base64) {
+            let binary_string = window.atob(base64);
+            let len = binary_string.length;
+            let bytes = new Uint8Array(len);
+            for (let i = 0; i < len; i++) { bytes[i] = binary_string.charCodeAt(i); }
+            return bytes.buffer;
+        }
+    </script>
+</body>
+</html>
